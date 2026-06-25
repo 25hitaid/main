@@ -1,0 +1,529 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Bowl Boy: EX Barrage</title>
+    <style>
+        body {
+            margin: 0;
+            background-color: #1a1a1a;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            font-family: 'Courier New', Courier, monospace;
+            overflow: hidden;
+            color: #1e1e1e;
+        }
+        canvas {
+            background-color: #ebe1c8; /* Vintage Aged Paper Cream */
+            box-shadow: 0px 0px 30px rgba(0,0,0,0.7);
+            border: 6px solid #1e1e1e;
+        }
+    </style>
+</head>
+<body>
+
+<canvas id="gameCanvas" width="800" height="600"></canvas>
+
+<script>
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+
+// --- Game States ---
+const STATE_START = "START";
+const STATE_PLAYING = "PLAYING";
+const STATE_GAMEOVER = "GAMEOVER";
+let currentState = STATE_START;
+
+// --- Colors ---
+const COLOR_BG = "#ebe1c8";
+const COLOR_PLAYER = "#6e3c96"; // Ink Purple
+const COLOR_ENEMY = "#b42828";  // Muted Red
+const COLOR_YELLOW = "#e6b428"; // Vintage Gold
+const COLOR_TEXT = "#1e1e1e";   // Charcoal Black
+const COLOR_HEALTH = "#28a050"; // Desaturated Green
+
+// --- Game Variables ---
+let level = 1;
+let freePlay = false;
+let wavesSurvived = 0;
+let levelBannerTimer = 0;
+let enemyDirection = 1;
+
+let keys = {};
+let player, bullets, enemyBullets, enemies, cards, explosions;
+
+class Player {
+    constructor() {
+        this.width = 50;
+        this.height = 40;
+        this.x = canvas.width / 2 - this.width / 2;
+        this.y = canvas.height - 100;
+        this.speed = 5;
+        this.maxHealth = 100;
+        this.health = this.maxHealth;
+        this.cards = 0;
+        this.maxCards = 5;
+        this.wobbleTimer = 0;
+    }
+
+    update() {
+        if (keys['a'] || keys['A']) this.x -= this.speed;
+        if (keys['d'] || keys['D']) this.x += this.speed;
+        if (keys['w'] || keys['W']) this.y -= this.speed;
+        if (keys['s'] || keys['S']) this.y += this.speed;
+
+        // Boundaries
+        if (this.x < 0) this.x = 0;
+        if (this.x > canvas.width - this.width) this.x = canvas.width - this.width;
+        
+        // Restrict to bottom third
+        let bottomThirdY = canvas.height - (canvas.height / 3);
+        if (this.y < bottomThirdY) this.y = bottomThirdY;
+        if (this.y > canvas.height - this.height - 60) this.y = canvas.height - this.height - 60;
+
+        this.wobbleTimer += 0.2;
+    }
+
+    draw() {
+        let wobbleY = Math.sin(this.wobbleTimer) * 3;
+        let wobbleW = Math.cos(this.wobbleTimer) * 2;
+        
+        ctx.save();
+        ctx.fillStyle = COLOR_PLAYER;
+        
+        // Bowl body arch
+        ctx.beginPath();
+        ctx.arc(this.x + this.width/2, this.y + 10 + wobbleY, this.width/2 + wobbleW/2, 0, Math.PI, false);
+        ctx.fill();
+
+        // Bowl Top Rim
+        ctx.fillStyle = COLOR_PLAYER;
+        ctx.beginPath();
+        ctx.ellipse(this.x + this.width/2, this.y + 10 + wobbleY, this.width/2 + wobbleW/2, 8, 0, 0, 2 * Math.PI);
+        ctx.fill();
+        ctx.fillStyle = "#ffffff";
+        ctx.beginPath();
+        ctx.ellipse(this.x + this.width/2, this.y + 10 + wobbleY, this.width/2 - 4 + wobbleW/2, 4, 0, 0, 2 * Math.PI);
+        ctx.fill();
+
+        // Eyes
+        ctx.fillStyle = "#ffffff";
+        ctx.beginPath();
+        ctx.arc(this.x + this.width/2 - 8, this.y + 22 + wobbleY, 5, 0, 2 * Math.PI);
+        ctx.arc(this.x + this.width/2 + 8, this.y + 22 + wobbleY, 5, 0, 2 * Math.PI);
+        ctx.fill();
+        
+        ctx.fillStyle = COLOR_TEXT;
+        ctx.beginPath();
+        ctx.arc(this.x + this.width/2 - 8, this.y + 22 + wobbleY, 2, 0, 2 * Math.PI);
+        ctx.arc(this.x + this.width/2 + 8, this.y + 22 + wobbleY, 2, 0, 2 * Math.PI);
+        ctx.fill();
+
+        // Legs
+        ctx.strokeStyle = COLOR_TEXT;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(this.x + this.width/2 - 10, this.y + 30);
+        ctx.lineTo(this.x + this.width/2 - 10, this.y + 42);
+        ctx.moveTo(this.x + this.width/2 + 10, this.y + 30);
+        ctx.lineTo(this.x + this.width/2 + 10, this.y + 42);
+        ctx.stroke();
+
+        ctx.restore();
+    }
+}
+
+class Bullet {
+    constructor(x, y, dx, dy, isEx = false) {
+        this.x = x;
+        this.y = y;
+        this.dx = dx;
+        this.dy = dy;
+        this.radius = isEx ? 8 : 5;
+        this.speed = 8;
+        this.isEx = isEx;
+    }
+    update() {
+        this.x += this.dx * this.speed;
+        this.y += this.dy * this.speed;
+    }
+    draw() {
+        ctx.fillStyle = this.isEx ? COLOR_YELLOW : COLOR_TEXT;
+        ctx.beginPath();
+        ctx.arc(this.x, this.y, this.radius, 0, 2 * Math.PI);
+        ctx.fill();
+    }
+}
+
+class EnemyBullet {
+    constructor(x, y) {
+        this.x = x;
+        this.y = y;
+        this.width = 6;
+        this.height = 12;
+        this.speed = 5;
+    }
+    update() { this.y += this.speed; }
+    draw() {
+        ctx.fillStyle = COLOR_ENEMY;
+        ctx.fillRect(this.x, this.y, this.width, this.height);
+    }
+}
+
+class Enemy {
+    constructor(x, y, speed) {
+        this.x = x;
+        this.y = y;
+        this.width = 40;
+        this.height = 30;
+        this.speed = speed;
+        this.wobble = Math.random() * 10;
+    }
+    update(dir) {
+        this.x += dir * this.speed;
+        this.wobble += 0.1;
+    }
+    draw() {
+        let wobbleX = Math.sin(this.wobble) * 2;
+        ctx.fillStyle = COLOR_ENEMY;
+        ctx.fillRect(this.x + wobbleX, this.y, this.width, this.height);
+        
+        // Angry eye slits
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(this.x + wobbleX + 8, this.y + 8);
+        ctx.lineTo(this.x + wobbleX + 16, this.y + 14);
+        ctx.moveTo(this.x + wobbleX + 32, this.y + 8);
+        ctx.lineTo(this.x + wobbleX + 24, this.y + 14);
+        ctx.stroke();
+    }
+}
+
+class EXCard {
+    constructor(x, y) {
+        this.x = x;
+        this.y = y;
+        this.width = 15;
+        this.height = 22;
+        this.speed = 2;
+    }
+    update() { this.y += this.speed; }
+    draw() {
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(this.x, this.y, this.width, this.height);
+        ctx.fillStyle = COLOR_YELLOW;
+        ctx.fillRect(this.x + 2, this.y + 2, this.width - 4, this.height - 4);
+    }
+}
+
+class ExplosionEffect {
+    constructor(x, y) {
+        this.x = x;
+        this.y = y;
+        this.radius = 5;
+        this.maxRadius = 45;
+        this.speed = 3;
+    }
+    update() {
+        this.radius += this.speed;
+        return this.radius >= this.maxRadius;
+    }
+    draw() {
+        ctx.strokeStyle = COLOR_ENEMY;
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(this.x, this.y, this.radius, 0, 2 * Math.PI);
+        ctx.stroke();
+        if (this.radius > 15) {
+            ctx.strokeStyle = COLOR_YELLOW;
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(this.x, this.y, this.radius - 15, 0, 2 * Math.PI);
+            ctx.stroke();
+        }
+    }
+}
+
+// --- Key Listeners ---
+window.addEventListener("keydown", e => {
+    keys[e.key] = true;
+    if (currentState === STATE_START && e.key === "Enter") {
+        currentState = STATE_PLAYING;
+        resetGame();
+    }
+    if (currentState === STATE_GAMEOVER && e.key === "Enter") {
+        currentState = STATE_START;
+    }
+});
+window.addEventListener("keyup", e => { keys[e.key] = false; });
+
+// --- Mouse Shooting Trigger ---
+window.addEventListener("mousedown", e => {
+    const rect = canvas.getBoundingClientRect();
+    const mouseX = e.clientX - rect.left;
+    const mouseY = e.clientY - rect.top;
+
+    if (currentState === STATE_START) {
+        if (mouseX > 300 && mouseX < 500 && mouseY > 380 && mouseY < 430) {
+            currentState = STATE_PLAYING;
+            resetGame();
+        }
+    } else if (currentState === STATE_GAMEOVER) {
+        if (mouseX > 300 && mouseX < 500 && mouseY > 380 && mouseY < 430) {
+            currentState = STATE_START;
+        }
+    } else if (currentState === STATE_PLAYING && e.button === 0) {
+        let dx = 0, dy = 0;
+        if (keys['w'] || keys['W']) dy = -1;
+        if (keys['s'] || keys['S']) dy = 1;
+        if (keys['a'] || keys['A']) dx = -1;
+        if (keys['d'] || keys['D']) dx = 1;
+
+        if (dx === 0 && dy === 0) dy = -1; // Default up
+
+        if (player.cards >= 5) {
+            // Super Move: Clear sweep
+            for (let sx = 40; sx < canvas.width; sx += 60) {
+                bullets.push(new Bullet(sx, player.y, 0, -1, true));
+            }
+            player.cards = 0;
+        } else if (player.cards >= 1) {
+            // EX Move: 8-Way spread
+            let vectors = [[0,-1], [1,-1], [1,0], [1,1], [0,1], [-1,1], [-1,0], [-1,-1]];
+            vectors.forEach(v => {
+                bullets.push(new Bullet(player.x + player.width/2, player.y + player.height/2, v[0], v[1], true));
+            });
+            player.cards = 0;
+        } else {
+            // Normal Bullet
+            if (dx !== 0 && dy !== 0) { dx *= 0.7071; dy *= 0.7071; }
+            bullets.push(new Bullet(player.x + player.width/2, player.y, dx, dy));
+        }
+    }
+});
+
+function resetGame() {
+    player = new Player();
+    bullets = [];
+    enemyBullets = [];
+    enemies = [];
+    cards = [];
+    explosions = [];
+    level = 1;
+    freePlay = false;
+    wavesSurvived = 0;
+    enemyDirection = 1;
+    spawnEnemies();
+}
+
+function spawnEnemies() {
+    enemies = [];
+    enemyDirection = 1;
+    levelBannerTimer = 90;
+
+    let baseRows = 3, baseCols = 6;
+    let scalingFactor = freePlay ? level + wavesSurvived : level;
+    let rows = Math.min(5, baseRows + Math.floor(scalingFactor / 4));
+    let cols = Math.min(10, baseCols + Math.floor(scalingFactor / 2));
+
+    let speedMod = 1.0 + (level * 0.15);
+
+    for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+            enemies.push(new Enemy(50 + c * 60, 80 + r * 45, speedMod));
+        }
+    }
+}
+
+// --- Main Engine Game Loop ---
+function loop() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    if (currentState === STATE_START) {
+        ctx.fillStyle = COLOR_TEXT;
+        ctx.font = "bold 40px Courier New";
+        ctx.textAlign = "center";
+        ctx.fillText("BOWL BOY: EX BARRAGE", canvas.width/2, canvas.height/3);
+
+        // Wobbling Start Bowl Boy profile
+        let wobble = Math.sin(Date.now() * 0.005) * 5;
+        ctx.fillStyle = COLOR_PLAYER;
+        ctx.beginPath();
+        ctx.arc(canvas.width/2, canvas.height/2 + wobble, 35, 0, Math.PI, false);
+        ctx.fill();
+
+        // Start Button
+        ctx.fillStyle = COLOR_TEXT;
+        ctx.fillRect(300, 380, 200, 50);
+        ctx.fillStyle = COLOR_BG;
+        ctx.font = "bold 20px Courier New";
+        ctx.fillText("PRESS ENTER", canvas.width/2, 412);
+
+    } else if (currentState === STATE_PLAYING) {
+        player.update();
+        if (levelBannerTimer > 0) levelBannerTimer--;
+
+        // Bullets
+        bullets.forEach((b, index) => {
+            b.update();
+            if(b.x < 0 || b.x > canvas.width || b.y < 0 || b.y > canvas.height) bullets.splice(index, 1);
+        });
+
+        // Enemy Bullets
+        enemyBullets.forEach((eb, index) => {
+            eb.update();
+            if (eb.y > canvas.height) enemyBullets.splice(index, 1);
+            else if (eb.x < player.x + player.width && eb.x + eb.width > player.x && eb.y < player.y + player.height && eb.y + eb.height > player.y) {
+                player.health -= 15;
+                enemyBullets.splice(index, 1);
+            }
+        });
+
+        // Cards
+        cards.forEach((c, index) => {
+            c.update();
+            if (c.y > canvas.height) cards.splice(index, 1);
+            else if (c.x < player.x + player.width && c.x + c.width > player.x && c.y < player.y + player.height && c.y + c.height > player.y) {
+                if (player.cards < player.maxCards) player.cards++;
+                cards.splice(index, 1);
+            }
+        });
+
+        // Explosions
+        explosions.forEach((exp, index) => {
+            if (exp.update()) explosions.splice(index, 1);
+        });
+
+        // Alien Grid System Architecture
+        let shiftDown = false;
+        enemies.forEach(e => {
+            e.update(enemyDirection);
+            if (e.x <= 10 || e.x >= canvas.width - e.width - 10) shiftDown = true;
+        });
+
+        if (shiftDown) {
+            enemyDirection *= -1;
+            enemies.forEach(e => {
+                e.y += 20;
+                if (e.y >= canvas.height - 120) player.health = 0;
+            });
+        }
+
+        // Enemy Shooting Systems
+        let shootChance = level >= 5 ? 0.008 : 0.003;
+        if (level >= 3) {
+            enemies.forEach(e => {
+                if (Math.random() < shootChance) enemyBullets.push(new EnemyBullet(e.x + e.width/2, e.y + e.height));
+            });
+        }
+
+        // Hit Detection Collision Core
+        bullets.forEach((b, bIdx) => {
+            enemies.forEach((e, eIdx) => {
+                if (b.x > e.x && b.x < e.x + e.width && b.y > e.y && b.y < e.y + e.height) {
+                    explosions.push(new ExplosionEffect(e.x + e.width/2, e.y + e.height/2));
+                    if (Math.random() < 0.35) cards.push(new EXCard(e.x + e.width/2, e.y));
+                    enemies.splice(eIdx, 1);
+                    if (!b.isEx) bullets.splice(bIdx, 1);
+                }
+            });
+        });
+
+        // Wave Tracker Progress checker
+        if (enemies.length === 0) {
+            wavesSurvived++;
+            if (level < 10) level++;
+            else freePlay = true;
+            spawnEnemies();
+        }
+
+        if (player.health <= 0) {
+            explosions.push(new ExplosionEffect(player.x + player.width/2, player.y + player.height/2));
+            currentState = STATE_GAMEOVER;
+        }
+
+        // RENDER ELEMENTS
+        player.draw();
+        enemies.forEach(e => e.draw());
+        bullets.forEach(b => b.draw());
+        enemyBullets.forEach(eb => eb.draw());
+        cards.forEach(c => c.draw());
+        explosions.forEach(exp => exp.draw());
+
+        // HUD Baseline Splitter
+        ctx.strokeStyle = COLOR_TEXT;
+        ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.moveTo(0, canvas.height - 55); ctx.lineTo(canvas.width, canvas.height - 55); ctx.stroke();
+
+        // Level text indicator
+        ctx.fillStyle = COLOR_TEXT;
+        ctx.font = "bold 18px Courier New";
+        ctx.textAlign = "center";
+        ctx.fillText(freePlay ? "MODE: FREE PLAY" : "LEVEL: " + level, canvas.width/2, 25);
+
+        // HP Meter Bar HUD
+        ctx.textAlign = "left";
+        ctx.fillText("HP: ", 20, canvas.height - 38);
+        ctx.strokeRect(60, canvas.height - 50, 150, 22);
+        if (player.health > 0) {
+            ctx.fillStyle = COLOR_HEALTH;
+            ctx.fillRect(63, canvas.height - 47, (player.health / player.maxHealth) * 144, 16);
+        }
+
+        // Card Counter Tracking slots
+        ctx.fillStyle = COLOR_TEXT;
+        ctx.fillText("CARDS: ", 240, canvas.height - 38);
+        for (let i = 0; i < player.maxCards; i++) {
+            ctx.strokeStyle = COLOR_TEXT;
+            ctx.strokeRect(315 + (i * 22), canvas.height - 50, 16, 22);
+            if (i < player.cards) {
+                ctx.fillStyle = COLOR_YELLOW;
+                ctx.fillRect(316 + (i * 22), canvas.height - 49, 14, 20);
+            }
+        }
+
+        // Weapons context instructions text alerts
+        ctx.textAlign = "right";
+        let weaponString = player.cards >= 5 ? "SUPER READY!" : (player.cards >= 1 ? "EX READY!" : "CLICK TO FIRE");
+        ctx.fillStyle = player.cards >= 5 ? COLOR_ENEMY : (player.cards >= 1 ? COLOR_PLAYER : COLOR_TEXT);
+        ctx.fillText(weaponString, canvas.width - 20, canvas.height - 38);
+
+        // Wave text flash banner popups
+        if (levelBannerTimer > 0) {
+            ctx.textAlign = "center";
+            ctx.font = "bold 40px Courier New";
+            ctx.fillStyle = COLOR_ENEMY;
+            ctx.fillText(freePlay ? "WAVE " + (wavesSurvived + 1) : "LEVEL " + level, canvas.width/2, canvas.height/2 - 20);
+        }
+
+    } else if (currentState === STATE_GAMEOVER) {
+        explosions.forEach(exp => exp.draw());
+        ctx.fillStyle = COLOR_ENEMY;
+        ctx.font = "bold 45px Courier New";
+        ctx.textAlign = "center";
+        ctx.fillText("GAME OVER", canvas.width/2, canvas.height/3);
+
+        ctx.fillStyle = COLOR_TEXT;
+        ctx.font = "bold 18px Courier New";
+        let scoreString = freePlay ? `Infinite Waves Survived: ${wavesSurvived}` : `Reached Level: ${level} (Waves: ${wavesSurvived})`;
+        ctx.fillText(scoreString, canvas.width/2, canvas.height/2 - 10);
+
+        ctx.fillStyle = COLOR_TEXT;
+        ctx.fillRect(300, 380, 200, 50);
+        ctx.fillStyle = COLOR_BG;
+        ctx.fillText("TRY AGAIN", canvas.width/2, 412);
+    }
+
+    requestAnimationFrame(loop);
+}
+
+resetGame();
+loop();
+</script>
+
+</body>
+</html>
